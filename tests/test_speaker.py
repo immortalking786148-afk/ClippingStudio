@@ -29,6 +29,31 @@ class SpeakerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             speaker.crop_expression([(0, float("nan"))])
 
+    def test_cut_gate(self):
+        black = np.zeros((speaker.HEIGHT, speaker.WIDTH), np.uint8)
+        white = np.full_like(black, 255)
+        self.assertTrue(speaker.scene_change(np.stack([black, black, white])))
+        self.assertFalse(speaker.scene_change(np.stack([black, black])))
+
+    def test_conversation_gate(self):
+        self.assertTrue(speaker.conversation([0, 0, 1, 1, None]))
+        self.assertFalse(speaker.conversation([0, 0, 0, 0, 0, 1, None]))
+        self.assertFalse(speaker.conversation([None] * 10))
+        self.assertFalse(speaker.conversation([0, 0, 0, 0, 0, 0, 0, 0, 0, 1]))
+
+    def test_split_regions_and_filter(self):
+        faces = [(40, 40, 50, 50), (250, 40, 50, 50)]
+        regions = speaker.split_regions(faces, 16 / 9)
+        self.assertEqual(len(regions), 2)
+        for x, y, w, h in regions:
+            self.assertTrue(0 <= x <= 1 - w + 1e-8)
+            self.assertTrue(0 <= y <= 1 - h + 1e-8)
+            self.assertAlmostEqual(w / h * 16 / 9, 1080 / 960)
+        self.assertIn("vstack=inputs=2[v0]", speaker.split_filter(regions, 1080, 1920, 30))
+        self.assertEqual(speaker.split_regions(faces, 1), [])
+        with self.assertRaises(ValueError):
+            speaker.split_filter([(0,0,2,1), (0,0,1,1)], 1080, 1920, 30)
+
     def test_optional_failure(self):
         with patch.object(speaker, "_run", side_effect=OSError("missing")):
             self.assertEqual(speaker.analyze("unused.mp4", 0, 20), [])

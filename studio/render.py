@@ -84,7 +84,8 @@ LAYOUTS = {"blur": "Full frame + blurred fill", "zoom": "Zoomed in + blurred fil
            "gameplay": "Gameplay fills the screen, facecam in the corner",
            "stack": "Streamer stack: facecam on top, gameplay below",       # added by Ahmad Dev
            "logo": "Your logo and hook over a blurred copy, video in the middle",
-           "speaker": "Speaker focus (experimental, automatic portrait crop)"}
+           "speaker": "Speaker focus (experimental, automatic portrait crop)",
+           "smart": "Smart podcast (beta: speaker focus or two-person split)"}
 
 
 def _ts(t):
@@ -129,7 +130,9 @@ def geometry(src_w, src_h, layout):
     top = (H - fg_h) // 2
     if layout == "logo":
         return layout, fg_h, top - 186, min(1720, top + fg_h + 170)
-    if layout in ("crop", "gameplay", "speaker"):
+    if layout == "split":
+        return layout, H, 180, H // 2
+    if layout in ("crop", "gameplay", "speaker", "smart"):
         return layout, fg_h, 300, 1380
     return layout, fg_h, max(230, top - 190), min(1640, top + fg_h + 180)
 
@@ -247,9 +250,11 @@ PIP_MARGIN = 26
 
 
 def _filter(layout, fg_h, facecam=None, speaker_plan=None):
+    if layout == "split" and speaker_plan:
+        return speaker.split_filter(speaker_plan, W, H, config.OUT_FPS)
     if layout == "speaker" and speaker_plan:
         x = speaker.crop_expression(speaker_plan)
-        return (f"[0:v]fps={config.OUT_FPS},scale={W}:{H}:force_original_aspect_ratio=increase,"
+        return (f"[0:v]fps={config.OUT_FPS},setpts=PTS-STARTPTS,scale={W}:{H}:force_original_aspect_ratio=increase,"
                 f"crop={W}:{H}:x=\'{x}\':y=(ih-oh)/2,setsar=1[v0];")
     if layout == "stack" and facecam:
         # Streamer stack (added by Ahmad Dev): blurred background, the webcam on top, the game below it.
@@ -298,10 +303,10 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
     layout, fg_h, hook_y, cap_y = geometry(src_w, src_h, clip.get("layout", "blur"))
     face = clip.get("facecam")
     speaker_plan = None
-    if layout == "speaker":
-        speaker_plan = speaker.analyze(src, start, end)
-        if not speaker_plan:
-            layout, fg_h, hook_y, cap_y = geometry(src_w, src_h, "blur")
+    if layout in ("speaker", "smart"):
+        chosen, speaker_plan = speaker.analyze_layout(src, start, end, src_w / src_h,
+                                                     smart=layout == "smart")
+        layout, fg_h, hook_y, cap_y = geometry(src_w, src_h, chosen)
     if layout in ("gameplay", "stack") and not (face and len(face) == 4):
         if layout == "stack":
             hook_y, cap_y = 300, 1380
@@ -320,9 +325,9 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
     work = Path(tempfile.mkdtemp(prefix="pk"))
     try:
         out = _render_in(work, src, out_dir, name, start, end, layout, fg_h, ass, face=face, logo=logo, speaker_plan=speaker_plan)
-        if clip.get("layout") == "speaker":
-            out["framing_used"] = "speaker" if speaker_plan else layout
-            out["layout"] = "speaker"  # retain the selected layout when editing again
+        if clip.get("layout") in ("speaker", "smart"):
+            out["framing_used"] = layout
+            out["layout"] = clip["layout"]  # retain the selected layout when editing again
         intro = clip.get("hook_intro") or "none"
         if intro != "none" and not clip.get("_no_intro"):
             _add_intro(work, src, out_dir, name, clip, words, src_w, src_h, intro, hook)
