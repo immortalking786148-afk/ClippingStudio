@@ -581,6 +581,13 @@ def status(request: Request):
             "hook_formats": render.plus.FORMATS, "hook_intros": render.plus.INTROS, "speech": render.plus.SPEECH}
 
 
+@app.get("/api/admin/performance")
+def performance_status(request: Request):
+    _admin(request)
+    from . import performance
+    return performance.snapshot()
+
+
 # ================================================================ videos
 def _job_or_404(jid: str):
     job = jobs.get(jid) if re.fullmatch(r"[\w\-]{8,60}", jid) else None
