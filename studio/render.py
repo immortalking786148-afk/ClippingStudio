@@ -132,7 +132,7 @@ def geometry(src_w, src_h, layout):
         return layout, fg_h, top - 186, min(1720, top + fg_h + 170)
     if layout == "split":
         return layout, H, 180, H // 2
-    if layout in ("crop", "gameplay", "speaker", "smart"):
+    if layout in ("crop", "gameplay", "speaker", "smart", "track"):
         return layout, fg_h, 300, 1380
     return layout, fg_h, max(230, top - 190), min(1640, top + fg_h + 180)
 
@@ -252,8 +252,8 @@ PIP_MARGIN = 26
 def _filter(layout, fg_h, facecam=None, speaker_plan=None):
     if layout == "split" and speaker_plan:
         return speaker.split_filter(speaker_plan, W, H, config.OUT_FPS)
-    if layout == "speaker" and speaker_plan:
-        x = speaker.crop_expression(speaker_plan)
+    if layout in ("speaker", "track") and speaker_plan:
+        x = speaker.crop_expression(speaker_plan, smooth=layout == "track")
         return (f"[0:v]fps={config.OUT_FPS},setpts=PTS-STARTPTS,scale={W}:{H}:force_original_aspect_ratio=increase,"
                 f"crop={W}:{H}:x=\'{x}\':y=(ih-oh)/2,setsar=1[v0];")
     if layout == "stack" and facecam:

@@ -139,6 +139,32 @@ def split_regions(faces, aspect, panel_aspect=1080 / 960):
     return result
 
 
+def tracking_plan(detections):
+    """Conservative horizontal tracking for one face in a continuous shot."""
+    if len(detections) < 3 or any(len(row) != 1 for row in detections):
+        return []
+    boxes = np.asarray([row[0] for row in detections], dtype=float)
+    if not np.all(np.isfinite(boxes)) or np.any(boxes[:, 2:] <= 0):
+        return []
+    centres = (boxes[:, 0] + boxes[:, 2] / 2) / WIDTH
+    vertical = (boxes[:, 1] + boxes[:, 3] / 2) / HEIGHT
+    if np.any((centres < 0) | (centres > 1)) or np.ptp(vertical) > .18:
+        return []
+    if np.any(np.abs(np.diff(centres)) > .15):
+        return []
+    sizes = boxes[:, 2:]
+    if np.any(np.ptp(sizes, axis=0) > np.maximum(8, np.median(sizes, axis=0) * .35)):
+        return []
+    if np.ptp(centres) < .05:
+        return [(0, float(np.median(centres)))]
+    # Smooth isolated jitter and cap expression complexity.
+    smooth = np.array([np.median(centres[max(0, i-1):i+2]) for i in range(len(centres))])
+    indices = np.unique(np.linspace(0, len(smooth)-1, min(20, len(smooth))).astype(int))
+    if np.max(np.abs(np.interp(np.arange(len(smooth)), indices, smooth) - centres)) > .08:
+        return []
+    return [(int(i), float(smooth[i])) for i in indices]
+
+
 def analyze(src, start, end):
     """Backward compatible speaker-only interface."""
     layout, plan = analyze_layout(src, start, end)
@@ -172,6 +198,10 @@ def analyze_layout(src, start, end, aspect=16 / 9, smart=False):
                       for frame in frames[::FPS]]
         faces = stable_faces(detections)
         if not faces:
+            if smart:
+                tracked = tracking_plan(detections)
+                if tracked:
+                    return "track", tracked
             return "blur", []
         centres = [(x + w / 2) / WIDTH for x, y, w, h in faces]
         if len(faces) == 1:
@@ -200,7 +230,7 @@ def analyze_layout(src, start, end, aspect=16 / 9, smart=False):
         _gate.release()
 
 
-def crop_expression(plan):
+def crop_expression(plan, smooth=False):
     """Numeric-only FFmpeg x expression. Crop is clamped to valid image bounds."""
     if not plan or len(plan) > 20:
         raise ValueError("Invalid crop plan")
@@ -213,7 +243,12 @@ def crop_expression(plan):
         raise ValueError("Crop plan must start at zero")
     expr = f"{plan[-1][1]:.5f}"
     for i in range(len(plan) - 2, -1, -1):
-        expr = f"if(lt(t,{plan[i+1][0]:.3f}),{plan[i][1]:.5f},{expr})"
+        t0, x0 = plan[i]
+        t1, x1 = plan[i + 1]
+        segment = f"{x0:.5f}"
+        if smooth:
+            segment = f"({x0:.5f}+({x1-x0:.5f})*max(0,min(1,(t-{t0:.3f})/{t1-t0:.3f})))"
+        expr = f"if(lt(t,{t1:.3f}),{segment},{expr})"
     return f"max(0,min(iw-ow,iw*({expr})-ow/2))"
 
 

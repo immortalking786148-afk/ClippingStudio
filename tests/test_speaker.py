@@ -54,6 +54,16 @@ class SpeakerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             speaker.split_filter([(0,0,2,1), (0,0,1,1)], 1080, 1920, 30)
 
+    def test_tracking_plan(self):
+        samples = [[(30 + i * 9, 40, 60, 70)] for i in range(10)]
+        plan = speaker.tracking_plan(samples)
+        self.assertTrue(plan)
+        self.assertEqual(plan[0][0], 0)
+        self.assertGreater(plan[-1][1], plan[0][1])
+        self.assertIn("max(0,min(1", speaker.crop_expression(plan, smooth=True))
+        self.assertEqual(speaker.tracking_plan(samples[:4] + [[]] + samples[5:]), [])
+        self.assertEqual(speaker.tracking_plan([[(10, 40, 60, 70)], [(200, 40, 60, 70)], [(10, 40, 60, 70)]]), [])
+
     def test_optional_failure(self):
         with patch.object(speaker, "_run", side_effect=OSError("missing")):
             self.assertEqual(speaker.analyze("unused.mp4", 0, 20), [])

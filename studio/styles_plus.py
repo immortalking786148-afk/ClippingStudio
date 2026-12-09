@@ -18,6 +18,12 @@ W, H = 1080, 1920
 
 P = lambda **k: k  # noqa: E731
 PRESETS = {
+    "studio-neon": P(label="Studio Neon", font="Poppins ExtraBold", size=78, col="#FFFFFF", hi="#45F5CC",
+                     outl="#111827", bord=5, shad=3, case="upper", words=3, mode="karaoke"),
+    "studio-editorial": P(label="Studio Editorial", font="Poppins ExtraBold", size=68, col="#FFF4DB", hi="#FFB65C",
+                          outl="#211B20", bord=5, shad=2, case="asis", words=4, mode="keyword"),
+    "studio-impact": P(label="Studio Impact", font="Anton", size=108, col="#FFFFFF", hi="#FFCE38",
+                       outl="#111111", bord=8, shad=3, case="upper", words=2, mode="karaoke"),
     "stack-yellow": P(label="Stack yellow", font="Arial Black", size=76, col="#FFFFFF", hi="#FFE600", outl="#000000",
                       bord=6, shad=2, case="upper", words=2, mode="karaoke"),
     "clean-white": P(label="Clean white", font="CVE inter-800", size=72, col="#FFFFFF", hi="#FFFFFF", outl="#000000",
