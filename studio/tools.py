@@ -48,6 +48,17 @@ def _places() -> list:
 def setup() -> list:
     """Make ffmpeg and ffprobe reachable for everything PeakCut runs. Returns the ones that could not be found."""
     exe = ".exe" if sys.platform == "win32" else ""
+    configured = os.environ.get("PEAKCUT_FFMPEG_DIR")
+    if configured:
+        directory = Path(configured).absolute()
+        try:
+            has_tools = all((directory / (name + exe)).is_file() for name in NEEDED)
+        except OSError:
+            has_tools = False
+        if has_tools:
+            path = os.environ.get("PATH", "")
+            if path.split(os.pathsep, 1)[0] != str(directory):
+                os.environ["PATH"] = str(directory) + os.pathsep + path
     missing = []
     for name in NEEDED:
         if shutil.which(name):

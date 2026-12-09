@@ -7,7 +7,7 @@ import time
 
 import numpy as np
 
-from . import ai, config, games, usage, roman
+from . import ai, config, games, usage, roman, ranking
 
 WINDOW_SEC, OVERLAP_SEC = 15 * 60, 60
 
@@ -186,7 +186,7 @@ def ask_ai(prompt, schema=None, purpose="AI call", timeout=None):
     if not config.ai_ready():
         raise RuntimeError("The AI is not set up on this server.")
     last = None
-    for model in ai.models():
+    for model in ai.ordered_models():
         for attempt in range(3):
             try:
                 out, sent, wrote = ai.call(model, prompt, schema or SCHEMA, timeout)
@@ -275,6 +275,7 @@ def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=
     lines = make_lines(words, z)
     if not lines:
         return [], {"model": None, "note": "No speech found."}
+    enhanced = config.env("PEAKCUT_CLIP_RANKING", "legacy").strip().lower() == "editorial"
     found, used_model, tokens = [], None, 0
     t = 0.0
     windows = []
@@ -291,23 +292,44 @@ def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=
                   + extra
                   + RULES.format(min_len=min_len, max_len=max_len, transcript=_fmt(chunk)))
         try:
-            out, used_model, spent = ask_ai(prompt, purpose="Video: finding clips")
+            out, selected_model, spent = ask_ai(prompt, purpose="Video: finding clips")
             tokens += spent
-            found += [c for c in out if isinstance(c, dict) and a - 5 <= float(c.get("start", -1)) < b]
+            if not isinstance(out, list):
+                raise ValueError("The AI did not return a list of clips.")
+            used_model = selected_model
+            # One malformed timestamp must not discard the rest of the window.
+            found += [c for c in out if isinstance(c, dict) and a - 5 <= _num(c.get("start"), -1e9) < b]
         except Exception as e:  # noqa: BLE001
             log(f"AI window {a:.0f}-{b:.0f}s failed: {e}")
     note = ""
     if not used_model:
-        found = fallback_by_loudness(db, words, max_clips, max_len, duration)
-        note = "The AI was unavailable, so clips were picked by loudness only."
+        if enhanced:
+            found = ranking.local_candidates(lines, min_len, max_len, duration)
+            note = "The AI was unavailable. Local draft clips were ranked by speech and boundaries; review before posting."
+        if not found:
+            found = fallback_by_loudness(db, words, max_clips, max_len, duration)
+            note = "The AI was unavailable, so clips were picked by loudness only."
     clips = []
-    for c in sorted(found, key=lambda c: -_num(c.get("score"))):
+    if enhanced:
+        evidence = ranking.Evidence(words, z)
+        # Rank rough boundaries first, then snap finalists. Avoid rescanning an
+        # entire long transcript for every local candidate.
+        found = sorted(found, key=lambda c: -evidence.priority(
+            c, max(0.0, _num(c.get("start"))), min(duration, _num(c.get("end"))),
+            ai=bool(used_model)) if _num(c.get("end")) > _num(c.get("start")) >= 0 else float("inf"))
+        found = found[:max(80, max_clips * 12)]
+    else:
+        found = sorted(found, key=lambda c: -_num(c.get("score")))
+    for c in found:
         s, e = _snap(c, lines, words, min_len, max_len, duration)
-        if e - s < min(min_len, duration) - 1:
+        if e <= s or e - s < min(min_len, duration) - 1:
             continue
         if _overlaps(s, e, clips):
             continue  # overlaps a better clip
-        clips.append(_tidy(c, s, e, game))
+        clip = _tidy(c, s, e, game)
+        if not used_model:
+            clip["needs_review"] = True
+        clips.append(clip)
         if len(clips) >= max_clips:
             break
     clips.sort(key=lambda c: c["start"])

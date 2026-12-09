@@ -90,6 +90,8 @@ def enqueue(job, clip, account_ids, now=False) -> list:
 
 def on_clip_ready(job, clip):
     """Called once when a clip first finishes rendering."""
+    if clip.get("needs_review"):
+        return  # local fallback drafts must be posted manually
     c = creators.get(job["creator"])
     if not c or not c["autopost"] or not c["accounts"]:
         return

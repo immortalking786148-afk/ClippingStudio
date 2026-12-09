@@ -1255,6 +1255,7 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
   put($("#nav"), nav("overview", navIc("home", "overview"), "Home") +
     nav("library", navIc("film", "library"), "All videos", (() => { const w = S.jobs.filter(j => ["queued", "running"].includes(j.status)).length;
       return w ? `<span class="working" title="${w} working now"><i></i>${w} working</span>` : S.jobs.length ? `<span class="count">${S.jobs.length}</span>` : ""; })()) +
+    (S.status.user?.is_admin ? nav("performance", ic("bolt"), "AI Performance Lab") : "") +
     `<h4><span>Creators</span></h4>` +
     S.creators.map(c => nav("c:" + c.id, cav(c), c.name,
       c.live_job ? `<span class="sb-tag rec" title="Recording now"><i></i>Rec</span>`
@@ -1270,8 +1271,9 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
       <button class="icon-btn bell" data-act="bell" title="Notifications" aria-label="Notifications${S.status.unread ? `, ${S.status.unread} new` : ""}" aria-haspopup="dialog">${ic("bell")}${S.status.unread ? `<span class="dotn">${S.status.unread > 9 ? "9+" : S.status.unread}</span>` : ""}</button></div>` : ""));
   const c = creator();
   const recording = S.creators.filter(x => x.live_job).length;
-  let title = {overview:"Home", library:"All videos", settings:"Settings", usage:"AI usage"}[S.view] || "", sub = "", act = "";
+  let title = {overview:"Home", library:"All videos", settings:"Settings", usage:"AI usage", performance:"AI Performance Lab"}[S.view] || "", sub = "", act = "";
   if (S.view === "usage") sub = "What the AI has been used for.";
+  if (S.view === "performance") sub = "Live system usage and manual clipping benchmarks.";
   if (S.view === "overview") sub = `${greeting()}. ${S.creators.length} creator${S.creators.length === 1 ? "" : "s"}${recording ? `, ${recording} recording now` : ""}.`;
   if (S.view === "library") sub = "Every video and recording, across all creators.";
   if (S.view === "settings") sub = (S.status.accounts === false ? "Your AI key and connected apps." : "Your profile, security and connected apps.");
@@ -1308,7 +1310,7 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
   put($("#title"), `<span>${esc(title)}</span>`); put($("#subtitle"), subHtml ?? esc(sub)); put($("#actions"), act);
 }
 
-const ROUTES = {overview: "", library: "videos", settings: "settings", usage: "usage"};
+const ROUTES = {overview: "", library: "videos", settings: "settings", usage: "usage", performance: "performance"};
 function pathFor(v, tab) {
   if (v.startsWith("c:")) return `/app/creators/${encodeURIComponent(v.slice(2))}${tab && tab !== "clips" ? "/" + tab : ""}`;
   if (v === "settings") return "/app/settings" + (tab ? "/" + tab : "");
@@ -1328,6 +1330,7 @@ function remember(v, tab, how = "push") {
 }
 addEventListener("popstate", () => { const [v, tab] = fromPath(location.pathname); go(v, tab, true); });
 function go(v, tab, fromHistory) {
+  if (v === "performance" && !S.status.user?.is_admin) v = "overview";
   if (v.startsWith("c:") && !S.creators.some(c => "c:" + c.id === v)) v = "overview";
   S.view = v; if (tab) S.ctab = tab; else if (!v.startsWith("c:")) S.ctab = "clips";
   if (v === "settings") S.stab = setTabs().some(x => x[0] === tab) ? tab : setTabs()[0][0];
@@ -1342,6 +1345,7 @@ function go(v, tab, fromHistory) {
   else if (v === "library") view.innerHTML = `<div id="add"></div><div id="jobs"></div>`;
   else if (v === "settings") view.innerHTML = `<div id="sform"></div>`;
   else if (v === "usage") { view.innerHTML = `<div id="usage"></div>`; loadUsage(); }
+  else if (v === "performance") { view.innerHTML = `<div id="performanceLab"></div>`; drawPerformance(); refreshPerformance(); }
   else view.innerHTML = `<div id="stream"></div><div id="cbody"></div>`;   // the live player stays put across tabs: no restart, no rebuffer
   if ($("#add")) drawAdd(v === "overview" ? "hero" : "compact");
   if (v === "overview" && window.GradientASCII) { try { window._gaStop = GradientASCII($("#appAscii"), {colors: ["#ffb27a", "#ffffff", "#ffd2ae", "#ffe0c2", "#fff1e6"], shape: "horizon", lightMode: true, cellSize: 16, density: 0.8, glyphOpacity: 0.26, gradientOpacity: 0.32, glow: 0.06, grain: 0.06, mouseInteraction: false, clickEffect: "none"}); } catch {} }
@@ -1383,7 +1387,7 @@ function drawAdd(variant) {
       <div class="ob"><div class="ot cap-head"><span id="o_style_label">Caption style</span>
         <label><input type="checkbox" id="o_captions" data-caption-toggle ${c?.captions === false ? "" : "checked"}>Generate captions</label></div>
         ${choice("o_style", Object.entries(S.status.styles).map(([k, v]) => ({v:k, label:v, prev:capPrev(k)})), c?.style ?? "bounce", c?.captions === false)}</div>
-      <div class="ob"><div class="ot">Layout</div>${choice("o_layout", Object.entries(S.status.layouts).map(([k, v]) => ({v:k, label:LAYOUT_SHORT[k] || v, title:v, prev:`<img class="pv" src="/brand/pv-layout-${esc(k)}.jpg" alt="">`})), c?.layout ?? "blur")}</div>
+      <div class="ob"><div class="ot">Layout</div>${choice("o_layout", Object.entries(S.status.layouts).map(([k, v]) => ({v:k, label:LAYOUT_SHORT[k] || v, title:v, prev: ["speaker","smart"].includes(k) ? `<span class="pv" style="display:grid;place-items:center">${k === "smart" ? "Split / Auto" : "Auto"}</span>` : `<img class="pv" src="/brand/pv-layout-${esc(k)}.jpg" alt="">`})), c?.layout ?? "blur")}</div>
       <div class="ob"><div class="ot">Hook line</div>${choice("o_hookfmt", Object.entries(S.status.hook_formats || {}).map(([k, v]) => ({v:k, label:v, prev:`<img class="pv" src="/brand/pv-format-${esc(k)}.jpg" alt="">`})), "auto")}</div>
       <div class="ob"><div class="ot">Hook intro <small class="sub">hover to play</small></div>${choice("o_intro", Object.entries(S.status.hook_intros || {}).map(([k, v]) => ({v:k, label:v, prev: k === "none" ? `<img class="pv tall" src="/brand/pv-intro-none.jpg" alt="">` : `<video class="pv tall" src="/brand/pv-intro-${esc(k)}.mp4" poster="/brand/pv-intro-${esc(k)}.jpg" muted loop playsinline preload="none"></video>`})), "none")}</div>
       <div class="ob"><div class="ot">Spoken language</div><input type="hidden" id="o_speech" value="auto"><div class="seg" role="group" aria-label="Spoken language">
@@ -1400,8 +1404,8 @@ function drawAdd(variant) {
     </div></div></form>`;
   drawAtt();
 }
-const LAYOUT_SHORT = {blur:"Blurred fill", zoom:"Zoomed in", crop:"Fill screen", gameplay:"Gameplay + facecam", stack:"Streamer stack", logo:"Logo + text"};
-const CAP_LOOK = {bounce:{font:"'Archivo Black'", hl:"#FFFF00", up:true}, hype:{font:"Anton", hl:"#FF3C3C", up:true}, clean:{font:"Poppins", hl:"#6BD7FF", up:false, w:800}};
+const LAYOUT_SHORT = {blur:"Blurred fill", zoom:"Zoomed in", crop:"Fill screen", gameplay:"Gameplay + facecam", stack:"Streamer stack", logo:"Logo + text", speaker:"Speaker focus (beta)", smart:"Smart podcast (beta)"};
+const CAP_LOOK = {"studio-neon":{font:"Poppins",hl:"#45F5CC",up:true,w:800},"studio-editorial":{font:"Poppins",hl:"#FFB65C",up:false,w:800},"studio-impact":{font:"Anton",hl:"#FFCE38",up:true},bounce:{font:"'Archivo Black'", hl:"#FFFF00", up:true}, hype:{font:"Anton", hl:"#FF3C3C", up:true}, clean:{font:"Poppins", hl:"#6BD7FF", up:false, w:800}};
 function capPrev(k) {
   if (!CAP_LOOK[k]) return `<img class="pv" src="/brand/pv-caption-${esc(k)}.jpg" alt="">`;
   const s = CAP_LOOK[k] || {font:"inherit", hl:"#FF8B33", up:true};
@@ -2161,14 +2165,22 @@ function drawClipDlg(full) {
     dlg.innerHTML = `<div class="editor"><div class="stage" id="stage">${stage}</div>
       <div class="panel">
         <div class="job-head" style="margin:0"><div><span class="badge ${scoreCls(c.score)}" style="position:static">${c.judges ? "Words " + c.judges.words + (c.judges.reaction ? " · Reaction " + c.judges.reaction : "") : c.score ? "Score " + c.score : "Clipped by hand"}</span>
-          <p class="sub" style="margin-top:8px">${esc(c.reason || "")}</p></div><button class="btn icon ghost" data-act="closedlg" aria-label="Close">${ic("x")}</button></div>
+          <p class="sub" style="margin-top:8px">${esc(c.reason || "")}</p>${c.needs_review ? '<p class="help">Local draft — manual review and posting required.</p>' : ""}</div><button class="btn icon ghost" data-act="closedlg" aria-label="Close">${ic("x")}</button></div>
         <h3>On the video</h3>
         <label class="f">Big text<input data-f="hook" value="${esc(c.hook)}"></label>
         <label class="sw"><input type="checkbox" data-f="captions" data-caption-toggle ${c.captions === false ? "" : "checked"}>Generate captions</label>
         <div class="two"><label class="f">Caption style<select data-f="style" data-caption-style ${c.captions === false ? "disabled" : ""}>${opts(S.status.styles, c.style)}</select></label>
           <label class="f">Layout<select data-f="layout">${opts(S.status.layouts, c.layout)}</select></label></div>
-        <div class="two"><label class="f">Start (seconds)<input data-f="start" type="number" step="0.5" value="${c.start}"></label>
-          <label class="f">End (seconds)<input data-f="end" type="number" step="0.5" value="${c.end}"></label></div>
+        <div class="two"><label class="f">Start (seconds)<input data-f="start" type="number" step="0.01" value="${c.start}"></label>
+          <label class="f">End (seconds)<input data-f="end" type="number" step="0.01" value="${c.end}"></label></div>
+        <details style="margin:12px 0"><summary>Match a reference caption palette (beta)</summary>
+          <p class="help">Choose a screenshot with captions visible near the bottom. Studio matches its accent colors to a caption preset locally in your browser. It does not copy fonts, motion, or the reference itself.</p>
+          <label class="f">Reference screenshot<input id="styleReference" type="file" accept="image/png,image/jpeg,image/webp" data-caption-style ${c.captions === false ? "disabled" : ""}></label>
+          <button class="btn sm" data-act="matchstyle">Suggest preset</button><p id="styleMatchResult" class="help" aria-live="polite"></p></details>
+        <details style="margin:12px 0"><summary>Trim using transcript words</summary>
+          <p class="help">Load the original transcript (up to 30 seconds around the clip). Choose the first and last words to set the cut. This does not change captions or publish anything.</p>
+          <button class="btn sm" data-act="loadtranscript">Load words</button>
+          <div id="trimWords" style="max-height:220px;overflow:auto;margin-top:8px"></div></details>
         <h3>Post text</h3>
         <label class="f">Title<input data-f="title" value="${esc(c.title)}"></label>
         <label class="f">Description<textarea data-f="description" rows="2">${esc(c.description)}</textarea></label>
@@ -2188,6 +2200,74 @@ function drawClipDlg(full) {
 }
 $("#clipdlg").addEventListener("close", () => { $("#clipdlg").innerHTML = ""; D.jid = null; });
 $("#clipdlg").addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+
+
+/* ============================================================ performance lab */
+const Perf = {sample:null, error:"", busy:false, run:null, report:null};
+function perfNumber(value, suffix="") {
+  return typeof value === "number" && Number.isFinite(value) ? value.toFixed(1) + suffix : "Unavailable";
+}
+function drawPerformance() {
+  const el = $("#performanceLab");
+  if (!el) return;
+  const s = Perf.sample, run = Perf.run, r = Perf.report;
+  const ram = s?.ram;
+  const rows = [["CPU", perfNumber(s?.cpu_percent, "%")],
+    ["RAM used / total", ram ? perfNumber(ram.used_bytes / 1073741824) + " / " + perfNumber(ram.total_bytes / 1073741824, " GiB") : "Unavailable"]];
+  for (const gpu of s?.gpus || []) {
+    rows.push([gpu.name + " — VRAM", perfNumber(gpu.used_mib / 1024) + " / " + perfNumber(gpu.total_mib / 1024, " GiB")]);
+    rows.push([gpu.name + " — utilization", perfNumber(gpu.utilization, "%")]);
+  }
+  if (!s?.gpus?.length) rows.push(["NVIDIA GPU", "Unavailable"]);
+  el.innerHTML = '<div style="max-width:780px"><h2>Live hardware</h2><p class="help">System-wide readings from the machine running Studio, not just this application. Updates about every five seconds.</p>' +
+    (Perf.error ? '<p role="alert">' + esc(Perf.error) + '</p>' : '') +
+    (!s ? '<p>Waiting for a hardware sample.</p>' : '<p class="help">Last sample: ' + esc(new Date(s.sampled_at * 1000).toLocaleTimeString()) + '</p>') +
+    rows.map(([label, value]) => '<div class="row" style="padding:12px 0;border-bottom:1px solid var(--line);justify-content:space-between"><span>' + esc(label) + '</span><b>' + esc(value) + '</b></div>').join("") +
+    '<h2 style="margin-top:28px">Manual benchmark</h2><p class="help">Start before making clips, then return here after export and stop. Keep this tab open and visible for reliable sampling. No video or settings are changed.</p>' +
+    '<div class="row"><button class="btn primary" data-act="perfstart" ' + (run ? 'disabled' : '') + '>Start benchmark</button><button class="btn" data-act="perfstop" ' + (!run ? 'disabled' : '') + '>Stop benchmark</button><button class="btn" data-act="perfexport" ' + (!r ? 'disabled' : '') + '>Download report</button></div>' +
+    (run ? '<p role="status">Recording: ' + run.samples + ' samples; ' + Math.round((performance.now() - run.start) / 1000) + ' seconds.</p>' : '') +
+    (r ? '<p>Last run: ' + perfNumber(r.elapsed_seconds, " s") + ', ' + r.samples + ' samples. Peak RAM: ' + perfNumber(r.peak_ram_bytes == null ? null : r.peak_ram_bytes / 1073741824, " GiB") + '. Peak CPU: ' + perfNumber(r.peak_cpu_percent, "%") + '.</p>' +
+      Object.values(r.gpus).map(g => '<p>' + esc(g.name) + ': peak VRAM ' + perfNumber(g.peak_used_mib / 1024, " GiB") + '</p>').join("") : '') +
+    '<p class="help">Peaks are sampled estimates; background applications and browser timer throttling affect results. This does not measure clip quality or automatically change engines.</p></div>';
+}
+async function refreshPerformance() {
+  if (Perf.busy || !S.status.user?.is_admin || (S.view !== "performance" && !Perf.run)) return;
+  Perf.busy = true;
+  try {
+    const s = await api("/api/admin/performance");
+    Perf.sample = s; Perf.error = "";
+    const r = Perf.run;
+    if (r && s.sampled_at >= r.wallStart && s.sampled_at !== r.lastSample) {
+      r.lastSample = s.sampled_at; r.samples++;
+      if (typeof s.cpu_percent === "number") r.peak_cpu_percent = Math.max(r.peak_cpu_percent ?? 0, s.cpu_percent);
+      if (s.ram) r.peak_ram_bytes = Math.max(r.peak_ram_bytes ?? 0, s.ram.used_bytes);
+      for (const g of s.gpus || []) {
+        const old = r.gpus[g.index];
+        r.gpus[g.index] = {name:g.name, total_mib:g.total_mib, peak_used_mib:Math.max(old?.peak_used_mib ?? 0,g.used_mib)};
+      }
+    }
+  } catch (err) { Perf.sample = null; Perf.error = err.message || "Hardware readings unavailable."; }
+  finally { Perf.busy = false; drawPerformance(); }
+}
+function startPerformance() {
+  if (Perf.run) return;
+  Perf.report = null;
+  Perf.run = {start:performance.now(), wallStart:Date.now()/1000, samples:0, lastSample:null, peak_ram_bytes:null, peak_cpu_percent:null, gpus:{}};
+  drawPerformance(); refreshPerformance();
+}
+function stopPerformance() {
+  if (!Perf.run) return;
+  const {start, wallStart, lastSample, ...summary} = Perf.run;
+  Perf.report = {...summary, elapsed_seconds:(performance.now()-start)/1000, scope:"system", timing:"manual", requested_interval_seconds:5, note:"Sampled system-wide peaks; browser timing and background load affect results."};
+  Perf.run = null; drawPerformance();
+}
+function exportPerformance() {
+  if (!Perf.report) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(Perf.report,null,2)], {type:"application/json"}));
+  const a = document.createElement("a"); a.href=url; a.download="clippingstudio-benchmark.json"; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+setInterval(refreshPerformance, 5000);
 
 /* ============================================================ render + polling */
 function render() {
@@ -2283,6 +2363,9 @@ document.addEventListener("click", async e => {
   if (b.tagName === "A") e.preventDefault();
   try {
     if (a === "go") { closePops(); return go(d.v, d.tab); }
+    if (a === "perfstart") return startPerformance();
+    if (a === "perfstop") return stopPerformance();
+    if (a === "perfexport") return exportPerformance();
     if (a === "aimodels") {
       b.disabled = true;
       try {
@@ -2482,6 +2565,69 @@ document.addEventListener("click", async e => {
     if (a === "accremove") {
       if (!await ask("Disconnect this account?", "Posts still waiting for it will fail.", "Disconnect", true)) return;
       await api(`/api/accounts/${d.id}`, {method:"DELETE"}); await tick(); return drawSettings();
+    }
+    if (a === "matchstyle") {
+      const input = $("#styleReference"), result = $("#styleMatchResult");
+      const field = $('#clipdlg [data-f="style"]'), f = input?.files?.[0];
+      if (!f || !["image/png","image/jpeg","image/webp"].includes(f.type) || f.size > 10 * 1024 * 1024) {
+        return toast("Choose a PNG, JPG or WebP screenshot under 10 MB.", "bad");
+      }
+      if (field.disabled) return toast("Turn captions on first.", "bad");
+      b.disabled = true;
+      let bitmap;
+      try {
+        bitmap = await createImageBitmap(f);
+        if ($("#styleMatchResult") !== result) return;
+        const canvas = document.createElement("canvas");
+        canvas.width = 160; canvas.height = 90;
+        const cx = canvas.getContext("2d", {willReadFrequently:true});
+        cx.drawImage(bitmap, 0, 0, 160, 90);
+        const p = cx.getImageData(12, 44, 136, 42).data;
+        const choices = [["studio-neon",[69,245,204]],["studio-editorial",[255,182,92]],["studio-impact",[255,206,56]]];
+        const counts = [0,0,0];
+        let n = 0;
+        for (let i=0;i<p.length;i+=4) {
+          const r=p[i],g=p[i+1],bl=p[i+2], hi=Math.max(r,g,bl),lo=Math.min(r,g,bl);
+          if (p[i+3]<220 || hi<145 || hi-lo<65) continue;
+          const distances = choices.map(([,v]) => (r-v[0])**2+(g-v[1])**2+(bl-v[2])**2);
+          const best = Math.min(...distances);
+          if (best>16000) continue;
+          counts[distances.indexOf(best)]++; n++;
+        }
+        const best = counts.indexOf(Math.max(...counts));
+        if (n < 16 || counts[best]/n < .55) {
+          result.textContent = "No clear accent match. Choose a caption preset manually.";
+          return;
+        }
+        const style = choices[best][0];
+        if (!field.disabled && [...field.options].some(o=>o.value===style)) {
+          field.value = style;
+          result.textContent = "Suggested: " + field.selectedOptions[0].textContent + ". Preview the result by saving and re-making the clip.";
+        }
+      } finally {
+        if (bitmap) bitmap.close();
+        b.disabled = false;
+      }
+      return;
+    }
+    if (a === "loadtranscript") {
+      const jid = D.jid, cid = D.cid, target = $("#trimWords");
+      b.disabled = true;
+      try {
+        const r = await api(`/api/jobs/${encodeURIComponent(jid)}/clips/${encodeURIComponent(cid)}/transcript`);
+        if (D.jid !== jid || D.cid !== cid || $("#trimWords") !== target) return;
+        target.innerHTML = r.words.length ? '<p class="help">Choose Start or End, then a word.</p><label class="f">Set boundary<select id="wordBoundary"><option value="start">Start</option><option value="end">End</option></select></label><div class="row" style="flex-wrap:wrap;gap:4px">' +
+          r.words.map(w => '<button type="button" class="btn sm" data-act="wordtrim" data-start="' + Number(w.s) + '" data-end="' + Number(w.e) + '" title="' + Number(w.s).toFixed(2) + 's">' + esc(w.w) + '</button>').join("") + '</div>' : '<p class="help">No saved transcript for this range.</p>';
+      } finally { b.disabled = false; }
+      return;
+    }
+    if (a === "wordtrim") {
+      const key = $("#wordBoundary")?.value;
+      if (key !== "start" && key !== "end") return;
+      const field = $(`#clipdlg [data-f="${key}"]`);
+      field.value = Number(d[key]).toFixed(2);
+      toast("Boundary set. Save and re-make to apply.", "ok");
+      return;
     }
     if (a === "remake") {
       const body = {}; $$("#clipdlg [data-f]").forEach(i => {

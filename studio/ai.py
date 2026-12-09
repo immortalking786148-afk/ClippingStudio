@@ -19,7 +19,7 @@ import threading
 
 import httpx
 
-from . import config
+from . import config, gpu, routing
 
 # name -> (label shown on the pages, address, how it is spoken to, where to get a key, an example model id)
 PROVIDERS = {
@@ -76,6 +76,17 @@ def provider() -> str:
 
 def models() -> list:
     return current()["models"]
+
+
+def ordered_models() -> list:
+    configured = models()
+    if not routing.enabled() or provider() != "ollama" or len(configured) < 2:
+        return configured
+    try:
+        threshold = max(0, int(config.env("PEAKCUT_LOCAL_LOW_VRAM_MIB", "4096")))
+    except ValueError:
+        threshold = 4096
+    return routing.order(configured, gpu.performance.gpu_sample(), threshold, True, True)
 
 
 def key() -> str:
@@ -297,8 +308,16 @@ def call(model: str, prompt: str, schema: dict, timeout: float | None = None):
 
     `timeout` is how long one answer may take. A live stream passes a short one, because a slow
     answer must not stop the recording."""
-    how = PROVIDERS[provider()][2]
-    return {"gemini": _gemini, "openai": _openai, "anthropic": _anthropic}[how](model, prompt, schema, timeout)
+    selected_provider = provider()
+    how = PROVIDERS[selected_provider][2]
+    fn = {"gemini": _gemini, "openai": _openai, "anthropic": _anthropic}[how]
+    if routing.enabled() and selected_provider == "ollama":
+        # Serialize local text inference with opted-in Whisper/NVENC operations.
+        with gpu.slot(wait_seconds=min(30, timeout or 30)) as acquired:
+            if not acquired:
+                raise AIError("Local GPU work is busy; try again after the current stage.")
+            return fn(model, prompt, schema, timeout)
+    return fn(model, prompt, schema, timeout)
 
 
 def see(prompt: str, image: bytes, timeout: float | None = None) -> tuple[str, int, int]:
