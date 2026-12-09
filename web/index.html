@@ -2173,6 +2173,10 @@ function drawClipDlg(full) {
           <label class="f">Layout<select data-f="layout">${opts(S.status.layouts, c.layout)}</select></label></div>
         <div class="two"><label class="f">Start (seconds)<input data-f="start" type="number" step="0.01" value="${c.start}"></label>
           <label class="f">End (seconds)<input data-f="end" type="number" step="0.01" value="${c.end}"></label></div>
+        <details style="margin:12px 0"><summary>Match a reference caption palette (beta)</summary>
+          <p class="help">Choose a screenshot with captions visible near the bottom. Studio matches its accent colors to a caption preset locally in your browser. It does not copy fonts, motion, or the reference itself.</p>
+          <label class="f">Reference screenshot<input id="styleReference" type="file" accept="image/png,image/jpeg,image/webp" data-caption-style ${c.captions === false ? "disabled" : ""}></label>
+          <button class="btn sm" data-act="matchstyle">Suggest preset</button><p id="styleMatchResult" class="help" aria-live="polite"></p></details>
         <details style="margin:12px 0"><summary>Trim using transcript words</summary>
           <p class="help">Load the original transcript (up to 30 seconds around the clip). Choose the first and last words to set the cut. This does not change captions or publish anything.</p>
           <button class="btn sm" data-act="loadtranscript">Load words</button>
@@ -2561,6 +2565,50 @@ document.addEventListener("click", async e => {
     if (a === "accremove") {
       if (!await ask("Disconnect this account?", "Posts still waiting for it will fail.", "Disconnect", true)) return;
       await api(`/api/accounts/${d.id}`, {method:"DELETE"}); await tick(); return drawSettings();
+    }
+    if (a === "matchstyle") {
+      const input = $("#styleReference"), result = $("#styleMatchResult");
+      const field = $('#clipdlg [data-f="style"]'), f = input?.files?.[0];
+      if (!f || !["image/png","image/jpeg","image/webp"].includes(f.type) || f.size > 10 * 1024 * 1024) {
+        return toast("Choose a PNG, JPG or WebP screenshot under 10 MB.", "bad");
+      }
+      if (field.disabled) return toast("Turn captions on first.", "bad");
+      b.disabled = true;
+      let bitmap;
+      try {
+        bitmap = await createImageBitmap(f);
+        if ($("#styleMatchResult") !== result) return;
+        const canvas = document.createElement("canvas");
+        canvas.width = 160; canvas.height = 90;
+        const cx = canvas.getContext("2d", {willReadFrequently:true});
+        cx.drawImage(bitmap, 0, 0, 160, 90);
+        const p = cx.getImageData(12, 44, 136, 42).data;
+        const choices = [["studio-neon",[69,245,204]],["studio-editorial",[255,182,92]],["studio-impact",[255,206,56]]];
+        const counts = [0,0,0];
+        let n = 0;
+        for (let i=0;i<p.length;i+=4) {
+          const r=p[i],g=p[i+1],bl=p[i+2], hi=Math.max(r,g,bl),lo=Math.min(r,g,bl);
+          if (p[i+3]<220 || hi<145 || hi-lo<65) continue;
+          const distances = choices.map(([,v]) => (r-v[0])**2+(g-v[1])**2+(bl-v[2])**2);
+          const best = Math.min(...distances);
+          if (best>16000) continue;
+          counts[distances.indexOf(best)]++; n++;
+        }
+        const best = counts.indexOf(Math.max(...counts));
+        if (n < 16 || counts[best]/n < .55) {
+          result.textContent = "No clear accent match. Choose a caption preset manually.";
+          return;
+        }
+        const style = choices[best][0];
+        if (!field.disabled && [...field.options].some(o=>o.value===style)) {
+          field.value = style;
+          result.textContent = "Suggested: " + field.selectedOptions[0].textContent + ". Preview the result by saving and re-making the clip.";
+        }
+      } finally {
+        if (bitmap) bitmap.close();
+        b.disabled = false;
+      }
+      return;
     }
     if (a === "loadtranscript") {
       const jid = D.jid, cid = D.cid, target = $("#trimWords");
