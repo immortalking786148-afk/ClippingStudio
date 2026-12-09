@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import config, gpu, roman
+from . import config, gpu, roman, speaker
 from . import styles_plus as plus
 from .media import NO_WINDOW, run
 
@@ -83,7 +83,8 @@ def install_fonts():
 LAYOUTS = {"blur": "Full frame + blurred fill", "zoom": "Zoomed in + blurred fill", "crop": "Fill the screen (centre crop)",
            "gameplay": "Gameplay fills the screen, facecam in the corner",
            "stack": "Streamer stack: facecam on top, gameplay below",       # added by Ahmad Dev
-           "logo": "Your logo and hook over a blurred copy, video in the middle"}
+           "logo": "Your logo and hook over a blurred copy, video in the middle",
+           "speaker": "Speaker focus (experimental, automatic portrait crop)"}
 
 
 def _ts(t):
@@ -128,7 +129,7 @@ def geometry(src_w, src_h, layout):
     top = (H - fg_h) // 2
     if layout == "logo":
         return layout, fg_h, top - 186, min(1720, top + fg_h + 170)
-    if layout in ("crop", "gameplay"):
+    if layout in ("crop", "gameplay", "speaker"):
         return layout, fg_h, 300, 1380
     return layout, fg_h, max(230, top - 190), min(1640, top + fg_h + 180)
 
@@ -245,7 +246,11 @@ PIP_W = 380            # how wide the facecam is in the 1080-wide frame
 PIP_MARGIN = 26
 
 
-def _filter(layout, fg_h, facecam=None):
+def _filter(layout, fg_h, facecam=None, speaker_plan=None):
+    if layout == "speaker" and speaker_plan:
+        x = speaker.crop_expression(speaker_plan)
+        return (f"[0:v]fps={config.OUT_FPS},scale={W}:{H}:force_original_aspect_ratio=increase,"
+                f"crop={W}:{H}:x=\'{x}\':y=(ih-oh)/2,setsar=1[v0];")
     if layout == "stack" and facecam:
         # Streamer stack (added by Ahmad Dev): blurred background, the webcam on top, the game below it.
         fx, fy, fw, fh = (int(v) for v in facecam)
@@ -292,6 +297,11 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
     start, end = clip["start"], clip["end"]
     layout, fg_h, hook_y, cap_y = geometry(src_w, src_h, clip.get("layout", "blur"))
     face = clip.get("facecam")
+    speaker_plan = None
+    if layout == "speaker":
+        speaker_plan = speaker.analyze(src, start, end)
+        if not speaker_plan:
+            layout, fg_h, hook_y, cap_y = geometry(src_w, src_h, "blur")
     if layout in ("gameplay", "stack") and not (face and len(face) == 4):
         if layout == "stack":
             hook_y, cap_y = 300, 1380
@@ -309,7 +319,10 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
     # break the filter syntax).
     work = Path(tempfile.mkdtemp(prefix="pk"))
     try:
-        out = _render_in(work, src, out_dir, name, start, end, layout, fg_h, ass, face=face, logo=logo)
+        out = _render_in(work, src, out_dir, name, start, end, layout, fg_h, ass, face=face, logo=logo, speaker_plan=speaker_plan)
+        if clip.get("layout") == "speaker":
+            out["framing_used"] = "speaker" if speaker_plan else layout
+            out["layout"] = "speaker"  # retain the selected layout when editing again
         intro = clip.get("hook_intro") or "none"
         if intro != "none" and not clip.get("_no_intro"):
             _add_intro(work, src, out_dir, name, clip, words, src_w, src_h, intro, hook)
@@ -335,14 +348,14 @@ def _add_intro(work, src, out_dir, name, clip, words, src_w, src_h, intro, hook)
 
 
 def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layout, fg_h, ass: str, face=None,
-               logo=None) -> dict:
+               logo=None, speaker_plan=None) -> dict:
     global _qsv_ok
     (work / f"{name}.ass").write_text(ass, encoding="utf-8")
     (work / "f").mkdir(exist_ok=True)
     for f in config.FONTS_DIR.glob("*.ttf"):
         shutil.copyfile(f, work / "f" / f.name)
     extra = []
-    fc = _filter(layout, fg_h, face)
+    fc = _filter(layout, fg_h, face, speaker_plan)
     if logo:   # the logo layout: the logo on top (added by Ahmad Dev)
         extra = ["-loop", "1", "-i", str(logo)]
         top = (H - fg_h) // 2
