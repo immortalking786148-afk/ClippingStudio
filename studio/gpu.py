@@ -35,9 +35,9 @@ def available(min_free_mib):
 
 
 @contextmanager
-def slot():
-    """One optional GPU operation per Studio process. No waiting behind long jobs."""
-    acquired = _gate.acquire(blocking=False)
+def slot(wait_seconds=0):
+    """One optional GPU operation per Studio process; optional bounded wait."""
+    acquired = _gate.acquire(timeout=wait_seconds) if wait_seconds > 0 else _gate.acquire(blocking=False)
     try:
         yield acquired
     finally:

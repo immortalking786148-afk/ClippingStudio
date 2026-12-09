@@ -186,7 +186,7 @@ def ask_ai(prompt, schema=None, purpose="AI call", timeout=None):
     if not config.ai_ready():
         raise RuntimeError("The AI is not set up on this server.")
     last = None
-    for model in ai.models():
+    for model in ai.ordered_models():
         for attempt in range(3):
             try:
                 out, sent, wrote = ai.call(model, prompt, schema or SCHEMA, timeout)
@@ -326,7 +326,10 @@ def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=
             continue
         if _overlaps(s, e, clips):
             continue  # overlaps a better clip
-        clips.append(_tidy(c, s, e, game))
+        clip = _tidy(c, s, e, game)
+        if not used_model:
+            clip["needs_review"] = True
+        clips.append(clip)
         if len(clips) >= max_clips:
             break
     clips.sort(key=lambda c: c["start"])

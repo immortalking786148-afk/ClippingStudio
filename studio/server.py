@@ -954,6 +954,28 @@ def upload_cancel(upid: str):
     return {"ok": True}
 
 
+@app.get("/api/jobs/{jid}/clips/{cid}/transcript")
+def clip_transcript(jid: str, cid: str):
+    from . import transcript
+    job = _job_or_404(jid)  # checks current owner's job
+    clip = next((c for c in job["clips"] if c["id"] == cid), None)
+    if not clip:
+        raise HTTPException(404, "No such clip")
+    if job.get("status") in ("queued", "running", "live") or jid in live.SESSIONS:
+        raise HTTPException(409, "Wait for the video or recording to finish before editing its transcript.")
+    if clip.get("status") in ("queued", "rendering"):
+        raise HTTPException(409, "Wait for the clip to finish.")
+    start = max(0, float(clip["start"]) - 30, float(clip.get("src_offset", 0)))
+    end = min(float(clip["end"]) + 30, float(clip.get("src_end") or job.get("duration") or clip["end"]))
+    path = Path(job["dir"]) / "words.json"
+    try:
+        words = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"words": [], "start": start, "end": end}
+    return {"words": transcript.excerpt(words if isinstance(words, list) else [], start, end),
+            "start": start, "end": end}
+
+
 @app.post("/api/jobs/{jid}/clips/{cid}/render")
 def rerender(jid: str, cid: str, body: dict = Body(...)):
     job = _job_or_404(jid)
