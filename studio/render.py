@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import config, roman
+from . import config, gpu, roman
 from . import styles_plus as plus
 from .media import NO_WINDOW, run
 
@@ -355,13 +355,31 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
             "-filter_complex", fc, "-map", "[v]", "-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
             "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", "-pix_fmt"]
     encoders = []
-    if _qsv_ok is not False:
+    encoder_mode = gpu.mode("PEAKCUT_VIDEO_ENCODER", "legacy", {"legacy", "auto", "nvenc", "cpu"})
+    if encoder_mode in ("auto", "nvenc"):
+        encoders.append(("nvenc", ["yuv420p", "-c:v", "h264_nvenc", "-preset", "p4",
+                                   "-rc", "vbr", "-cq", "21", "-b:v", "0"]))
+    if encoder_mode == "legacy" and _qsv_ok is not False:
         encoders.append(("qsv", ["nv12", "-c:v", "h264_qsv", "-global_quality", "23", "-preset", "fast"]))
     encoders.append(("x264", ["yuv420p", "-c:v", "libx264", "-crf", "21", "-preset", "veryfast"]))
+
+    def encode(enc):
+        return subprocess.run(base + enc + [f"{name}.mp4"], cwd=work, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=RENDER_SECONDS)
+
     err = None
     for label, enc in encoders:
-        p = subprocess.run(base + enc + [f"{name}.mp4"], cwd=work, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=RENDER_SECONDS)
+        if label == "nvenc":
+            with gpu.slot() as acquired:
+                if not acquired or (encoder_mode == "auto" and not gpu.available(768)):
+                    continue
+                try:
+                    p = encode(enc)
+                except subprocess.TimeoutExpired:
+                    err = "NVIDIA encoder timed out; trying software encoding"
+                    continue
+        else:
+            p = encode(enc)
         if p.returncode == 0:
             if label == "qsv":
                 _qsv_ok = True
